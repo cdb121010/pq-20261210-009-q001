@@ -24,6 +24,21 @@ module tb_core;
     wire [31:0] stream_data;
     reg [4:0] status_addr=0;
     wire [31:0] status_data;
+    // Correction sideband tie-off: no ruler metadata -> identity zero-offset
+    // path, so every legacy packet is reproduced exactly.
+    reg corr_meta_valid=0;
+    wire corr_meta_ready;
+    reg signed [5:0] corr_meta_dx=6'sd0;
+    reg [4:0] corr_cert_lo=5'd0;
+    reg [4:0] corr_cert_hi=5'd31;
+    reg signed [3:0] corr_meta_dy=4'sd0;
+    wire corr_error;
+    wire [3:0] corr_error_code;
+    wire [4:0] corr_error_col;
+    wire [5:0] corr_error_row;
+    wire corr_restricted;
+    wire [31:0] corr_status;
+    wire [15:0] corr_cert_count, corr_drop_count;
     integer packet_total=0;
     integer word=0;
     integer cycle=0;

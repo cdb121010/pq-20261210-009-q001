@@ -8,10 +8,12 @@ module page_metrics #(
     input wire page_start,
     input wire row_accepted,
     input wire [XW:0] width,
+    input wire [XW:0] row_pixels,
     input wire [XW:0] row_ink,
     input wire [XW:0] row_low_clip,
     input wire [XW:0] row_high_clip,
     input wire [XW:0] row_segments,
+    input wire corr_restricted,
     input wire band_accepted,
     input wire [XW-1:0] band_left,
     input wire [XW-1:0] band_right,
@@ -36,7 +38,8 @@ module page_metrics #(
     wire [23:0] clipped_times_8 = {7'b0,clipped} << 3;
     wire [19:0] ink_times_16 = {4'b0,ink} << 4;
     wire [19:0] ink_times_2 = {4'b0,ink} << 1;
-    assign quality = {4'b0, clipped_times_8 > pixels,
+    assign quality = {3'b0, corr_restricted,
+                        clipped_times_8 > pixels,
                         pixels != 0 && ink_times_2 > pixels,
                         pixels != 0 && ink_times_16 < pixels,
                         !bbox_valid};
@@ -59,7 +62,7 @@ module page_metrics #(
         end else begin
             if (row_accepted) begin
                 rows <= rows + 1'b1;
-                pixels <= pixels + width;
+                pixels <= pixels + row_pixels;
                 ink <= ink + row_ink;
                 low_clip <= low_clip + row_low_clip;
                 high_clip <= high_clip + row_high_clip;

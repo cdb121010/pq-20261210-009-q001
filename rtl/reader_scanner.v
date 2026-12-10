@@ -24,6 +24,24 @@ module reader_scanner (
     input wire [5:0] page_join_gap,
     input wire [6:0] page_band_gap,
     input wire page_abort,
+    // Bench-ruler paper-coordinate correction sideband. One metadata record
+    // per sensor row in scan order; it is sampled on the cycle the captured
+    // row is accepted by paper_correct (corr_meta_ready). Keep
+    // corr_meta_valid low for the legacy zero-offset path.
+    input  wire        corr_meta_valid,
+    output wire        corr_meta_ready,
+    input  wire signed [5:0] corr_meta_dx,
+    input  wire [4:0]  corr_cert_lo,
+    input  wire [4:0]  corr_cert_hi,
+    input  wire signed [3:0] corr_meta_dy,
+    output wire        corr_error,
+    output wire [3:0]  corr_error_code,
+    output wire [4:0]  corr_error_col,
+    output wire [5:0]  corr_error_row,
+    output wire        corr_restricted,
+    output wire [31:0] corr_status,
+    output wire [15:0] corr_cert_count,
+    output wire [15:0] corr_drop_count,
     output wire page_busy,
     output wire page_rejected,
     input wire sample_valid,
@@ -64,6 +82,25 @@ module reader_scanner (
     wire [5:0] capture_row;
     wire [5:0] capture_low, capture_high;
     wire capture_last;
+    wire corr_in_ready, corr_out_valid, corr_out_ready;
+    wire [31:0] corr_bits;
+    wire [4:0] corr_cert_lo_out, corr_cert_hi_out;
+    wire signed [5:0] corr_dx_out;
+    wire [5:0] corr_row;
+    wire [5:0] corr_low, corr_high, corr_pixels;
+    wire corr_last;
+    wire corr_err_valid;
+    wire [3:0] corr_err_code;
+    wire [4:0] corr_err_col;
+    wire [5:0] corr_err_row;
+    wire corr_restricted_w;
+    wire [31:0] corr_status_w;
+    wire [15:0] corr_cert_w, corr_drop_w;
+    wire scan_error;
+    wire [3:0] scan_error_code;
+    wire [4:0] scan_error_col;
+    wire [5:0] scan_error_row;
+    wire [5:0] row_pixels;
     wire segment_valid, segment_ready;
     wire [4:0] segment_left, segment_right;
     wire [5:0] segment_row, segment_ink;
@@ -92,7 +129,19 @@ module reader_scanner (
     wire [15:0] current_samples, current_segments, current_lines, current_bands;
     wire [15:0] last_samples, last_segments, last_lines, last_bands;
     wire last_failed;
-    wire accepting = collecting && !page_abort && !capture_error && !cancel;
+    assign scan_error = capture_error || corr_err_valid;
+    assign scan_error_code = corr_err_valid ? corr_err_code : capture_error_code;
+    assign scan_error_col  = corr_err_valid ? corr_err_col  : capture_error_col;
+    assign scan_error_row  = corr_err_valid ? corr_err_row  : capture_error_row;
+    assign corr_error = corr_err_valid;
+    assign corr_error_code = corr_err_code;
+    assign corr_error_col = corr_err_col;
+    assign corr_error_row = corr_err_row;
+    assign corr_restricted = corr_restricted_w;
+    assign corr_status = corr_status_w;
+    assign corr_cert_count = corr_cert_w;
+    assign corr_drop_count = corr_drop_w;
+    wire accepting = collecting && !page_abort && !scan_error && !cancel;
     wire sample_fire = sample_valid && sample_ready;
     wire segment_fire = segment_valid && segment_ready;
     wire row_fire = row_valid && row_mux_ready && row_band_ready;
@@ -136,10 +185,10 @@ module reader_scanner (
         .calibration_version(generation),
         .cfg_commit(cfg_commit),
         .requested_abort(page_abort),
-        .capture_error(capture_error),
-        .capture_error_code(capture_error_code),
-        .capture_error_col(capture_error_col),
-        .capture_error_row(capture_error_row),
+        .capture_error(scan_error),
+        .capture_error_code(scan_error_code),
+        .capture_error_col(scan_error_col),
+        .capture_error_row(scan_error_row),
         .all_bands_finished(groups_finished),
         .receipt_ready(receipt_ready),
         .opened(opened),
@@ -193,6 +242,48 @@ module reader_scanner (
         .exhausted(capture_exhausted)
     );
 
+    assign capture_row_ready = corr_in_ready;
+
+    paper_correct correction(
+        .clk(clk),
+        .rst(rst),
+        .cancel(cancel),
+        .page_start(opened),
+        .width(width),
+        .in_valid(capture_valid && accepting),
+        .in_ready(corr_in_ready),
+        .in_bits(capture_bits),
+        .in_row(capture_row),
+        .in_low_clip(capture_low),
+        .in_high_clip(capture_high),
+        .in_last(capture_last),
+        .meta_valid(corr_meta_valid),
+        .meta_ready(corr_meta_ready),
+        .meta_dx(corr_meta_dx),
+        .meta_cert_lo(corr_cert_lo),
+        .meta_cert_hi(corr_cert_hi),
+        .meta_dy(corr_meta_dy),
+        .out_bits(corr_bits),
+        .out_cert_lo(corr_cert_lo_out),
+        .out_cert_hi(corr_cert_hi_out),
+        .out_dx(corr_dx_out),
+        .out_row(corr_row),
+        .out_low_clip(corr_low),
+        .out_high_clip(corr_high),
+        .out_pixels(corr_pixels),
+        .out_last(corr_last),
+        .out_valid(corr_out_valid),
+        .out_ready(corr_out_ready),
+        .error_valid(corr_err_valid),
+        .error_code(corr_err_code),
+        .error_col(corr_err_col),
+        .error_row(corr_err_row),
+        .restricted(corr_restricted_w),
+        .status(corr_status_w),
+        .cert_count(corr_cert_w),
+        .drop_count(corr_drop_w)
+    );
+
     row_segments words(
         .clk(clk),
         .rst(rst),
@@ -200,13 +291,16 @@ module reader_scanner (
         .width(width),
         .min_ink(min_ink),
         .join_gap(join_gap),
-        .row_valid(capture_valid && accepting),
-        .row_ready(capture_row_ready),
-        .row_bits(capture_bits),
-        .row_number(capture_row),
-        .row_low_clip(capture_low),
-        .row_high_clip(capture_high),
-        .row_last(capture_last),
+        .row_valid(corr_out_valid),
+        .row_ready(corr_out_ready),
+        .row_bits(corr_bits),
+        .row_cert_lo(corr_cert_lo_out),
+        .row_cert_hi(corr_cert_hi_out),
+        .row_dx(corr_dx_out),
+        .row_number(corr_row),
+        .row_low_clip(corr_low),
+        .row_high_clip(corr_high),
+        .row_last(corr_last),
         .seg_valid(segment_valid),
         .seg_ready(segment_ready),
         .seg_left(segment_left),
@@ -217,6 +311,7 @@ module reader_scanner (
         .row_done_ready(row_fire),
         .done_row(row_num),
         .done_ink(row_ink),
+        .done_pixels(row_pixels),
         .done_low_clip(row_low),
         .done_high_clip(row_high),
         .done_segments(row_segments_count),
@@ -257,10 +352,12 @@ module reader_scanner (
         .page_start(opened),
         .row_accepted(row_fire),
         .width(width),
+        .row_pixels(row_pixels),
         .row_ink(row_ink),
         .row_low_clip(row_low),
         .row_high_clip(row_high),
         .row_segments(row_segments_count),
+        .corr_restricted(corr_restricted_w),
         .band_accepted(band_fire),
         .band_left(band_left),
         .band_right(band_right),
@@ -413,6 +510,9 @@ module reader_scanner (
             15: status_data = {segments,bands};
             16: status_data = {15'b0,last_failed,8'b0,quality};
             17: status_data = {3'b0,bbox_left,3'b0,bbox_right,2'b0,bbox_first,2'b0,bbox_last};
+            18: status_data = corr_status_w;
+            19: status_data = {16'b0, corr_cert_w};
+            20: status_data = {16'b0, corr_drop_w};
             default: status_data = 0;
         endcase
     end

@@ -23,7 +23,8 @@ module tb_units;
         .pop_valid(pop_valid),.pop(pop),.pop_data(pop_data),.count(count),.high_water(watermark)
     );
     reg page_start=0,row_accept=0,band_accept=0;
-    reg [5:0] row_width=0,row_ink=0,row_lo=0,row_hi=0,row_seg=0;
+    reg [5:0] row_width=0,row_pixels=0,row_ink=0,row_lo=0,row_hi=0,row_seg=0;
+    reg corr_restricted=0;
     reg [4:0] band_left=0,band_right=0;
     reg [5:0] band_first=0,band_last=0;
     wire [15:0] measured_pixels,measured_ink,measured_low,measured_high,measured_segments,measured_bands;
@@ -34,7 +35,9 @@ module tb_units;
     wire [7:0] quality;
     page_metrics m(
        .clk(clk),.rst(rst),.page_start(page_start),.row_accepted(row_accept),.width(row_width),
+       .row_pixels(row_pixels),
        .row_ink(row_ink),.row_low_clip(row_lo),.row_high_clip(row_hi),.row_segments(row_seg),
+       .corr_restricted(corr_restricted),
        .band_accepted(band_accept),.band_left(band_left),.band_right(band_right),
        .band_first(band_first),.band_last(band_last),
        .pixels(measured_pixels),.ink(measured_ink),.low_clip(measured_low),.high_clip(measured_high),
@@ -64,6 +67,7 @@ module tb_units;
         begin
             @(negedge clk);
             row_width=pixels;
+            row_pixels=pixels;
             row_ink=ones;
             row_lo=below;
             row_hi=above;
